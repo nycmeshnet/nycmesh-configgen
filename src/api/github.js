@@ -16,27 +16,46 @@ export async function fetchVersionConfig(version) {
 		.filter(({ path }) => path !== "_partials")
 		.map(({ path, url }) => ({ name: path, url }));
 
-	const partials = await fetchPartials(partialsDirectory?.url);
-	return { devices, partials };
+	return { devices, loadPartial: createPartialLoader(partialsDirectory?.url) };
 }
 
-async function fetchPartials(url) {
-	const partials = Object.create(null);
-	if (!url) return partials;
+function createPartialLoader(url) {
+	let files;
+	const contents = new Map();
 
-	const { tree } = await get(url);
-	const files = tree.filter(
-		({ path, type }) => type === "blob" && path.endsWith(".rsc")
-	);
+	return async function loadPartial(name) {
+		if (!url) return;
+
+		if (!files) {
+			files = get(url, { alertOnError: false })
+				.then(({ tree }) => tree)
+				.catch((error) => {
+					files = undefined;
+					throw error;
+				});
+		}
+
+		const file = (await files).find(
+			({ path, type }) => type === "blob" && path === name + ".rsc"
+		);
+		if (!file) return;
+
+		if (!contents.has(name)) {
+			const request = fetchPartial(file.url).catch((error) => {
+				contents.delete(name);
+				throw error;
+			});
+			contents.set(name, request);
+		}
+		return contents.get(name);
+	};
+}
+
+async function fetchPartial(url) {
+	const { content } = await get(url, { alertOnError: false });
+	const bytes = Uint8Array.from(atob(content), (byte) => byte.charCodeAt(0));
 	const decoder = new TextDecoder();
-	await Promise.all(
-		files.map(async ({ path, url }) => {
-			const { content } = await get(url);
-			const bytes = Uint8Array.from(atob(content), (byte) => byte.charCodeAt(0));
-			partials[path.slice(0, -4)] = decoder.decode(bytes);
-		})
-	);
-	return partials;
+	return decoder.decode(bytes);
 }
 
 export async function fetchTemplates(version, device) {
@@ -58,11 +77,11 @@ export async function fetchTemplates(version, device) {
 	);
 }
 
-async function get(url) {
+async function get(url, { alertOnError = true } = {}) {
 	const response = await fetch(url);
 	if (response.status !== 200) {
 		const error = "GitHub request failed!";
-		alert(error);
+		if (alertOnError) alert(error);
 		throw new Error(error);
 	}
 	return response.json();

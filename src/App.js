@@ -8,6 +8,7 @@ import Script from "./components/Script";
 import InfoText from "./components/InfoText";
 
 import { fetchVersions, fetchVersionConfig, fetchTemplates } from "./api/github";
+import { prepareTemplate } from "./template";
 
 function App() {
   const [versions, setVersions] = useState();
@@ -17,10 +18,11 @@ function App() {
   const [selectedVersion, setSelectedVersion] = useState();
   const [selectedDevice, setSelectedDevice] = useState();
   const [selectedTemplate, setSelectedTemplate] = useState();
+  const [templateResult, setTemplateResult] = useState();
 
   const [tagValues, setTagValues] = useState({});
 
-  const { devices, partials } = versionConfig || {};
+  const { devices, loadPartial } = versionConfig || {};
   const params = qs.parse(window.location.search.replace("?", ""));
 
   // Fetch versions
@@ -74,13 +76,27 @@ function App() {
     };
   }, [selectedVersion, selectedDevice]);
 
-  const tags = selectedTemplate
-    ? Mustache.parse(selectedTemplate.content).reduce(
-        (acc, i) =>
-          !acc.includes(i[1]) && i[0] === "name" ? acc.concat(i[1]) : acc,
-        []
-      )
-    : null;
+  useEffect(() => {
+    if (!selectedTemplate || !loadPartial) return;
+    let ignore = false;
+    prepareTemplate(selectedTemplate.content, loadPartial).then(
+      (result) => {
+        if (!ignore) setTemplateResult({ template: selectedTemplate, ...result });
+      },
+      (error) => {
+        if (!ignore) {
+          setTemplateResult({ template: selectedTemplate, error: error.message });
+        }
+      }
+    );
+    return () => {
+      ignore = true;
+    };
+  }, [selectedTemplate, loadPartial]);
+
+  const { tags, partials, error } =
+    (templateResult?.template === selectedTemplate && templateResult) || {};
+  const templateReady = Boolean(tags);
 
   const onVersionSelected = (version) => {
     setSelectedVersion(version);
@@ -100,6 +116,7 @@ function App() {
 
   const onTemplateSelected = (template) => {
     setSelectedTemplate(template);
+    setTemplateResult();
     setQuery({
       version: selectedVersion,
       device: selectedDevice.name,
@@ -113,7 +130,7 @@ function App() {
 
   const onSubmit = (event) => {
     event.preventDefault();
-    downloadConfig(selectedTemplate, tagValues, partials);
+    if (templateReady) downloadConfig(selectedTemplate, tagValues, partials);
   };
 
   return (
@@ -132,10 +149,15 @@ function App() {
             onTemplateSelected={onTemplateSelected}
           />
           <Tags tags={tags} tagValues={tagValues} onChange={onTagChange} />
+          {error && <p role="alert">{error}</p>}
+          {selectedTemplate && !templateReady && !error && (
+            <p role="status">Preparing config…</p>
+          )}
           {selectedVersion && selectedDevice && selectedTemplate && (
             <input
               type="submit"
               value="Download config"
+              disabled={!templateReady}
               className="mt3 pa2 pointer"
             />
           )}
@@ -143,11 +165,13 @@ function App() {
         {selectedVersion && selectedDevice && selectedTemplate && <InfoText />}
       </div>
       <div className="w-100 h-100 overflow-y-scroll">
-        <Script
-          template={selectedTemplate}
-          tagValues={tagValues}
-          partials={partials}
-        />
+        {templateReady && (
+          <Script
+            template={selectedTemplate}
+            tagValues={tagValues}
+            partials={partials}
+          />
+        )}
       </div>
     </div>
   );
