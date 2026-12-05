@@ -5,16 +5,38 @@ export async function fetchVersions() {
 	return tags.map((t) => t.name);
 }
 
-export async function fetchDevices(version) {
+export async function fetchVersionConfig(version) {
 	if (!version) {
 		throw new Error("Missing version");
 	}
 	const { tree } = await get(REPO_BASE + "/git/trees/" + version);
-	const items = tree.filter((item) => item.type === "tree");
-	return items.map(({ path, url }) => ({
-		name: path,
-		url,
-	}));
+	const directories = tree.filter((item) => item.type === "tree");
+	const partialsDirectory = directories.find(({ path }) => path === "_partials");
+	const devices = directories
+		.filter(({ path }) => path !== "_partials")
+		.map(({ path, url }) => ({ name: path, url }));
+
+	const partials = await fetchPartials(partialsDirectory?.url);
+	return { devices, partials };
+}
+
+async function fetchPartials(url) {
+	const partials = Object.create(null);
+	if (!url) return partials;
+
+	const { tree } = await get(url);
+	const files = tree.filter(
+		({ path, type }) => type === "blob" && path.endsWith(".rsc")
+	);
+	const decoder = new TextDecoder();
+	await Promise.all(
+		files.map(async ({ path, url }) => {
+			const { content } = await get(url);
+			const bytes = Uint8Array.from(atob(content), (byte) => byte.charCodeAt(0));
+			partials[path.slice(0, -4)] = decoder.decode(bytes);
+		})
+	);
+	return partials;
 }
 
 export async function fetchTemplates(version, device) {

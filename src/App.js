@@ -7,11 +7,11 @@ import Tags from "./components/Tags";
 import Script from "./components/Script";
 import InfoText from "./components/InfoText";
 
-import { fetchVersions, fetchDevices, fetchTemplates } from "./api/github";
+import { fetchVersions, fetchVersionConfig, fetchTemplates } from "./api/github";
 
 function App() {
   const [versions, setVersions] = useState();
-  const [devices, setDevices] = useState();
+  const [versionConfig, setVersionConfig] = useState();
   const [templates, setTemplates] = useState();
 
   const [selectedVersion, setSelectedVersion] = useState();
@@ -20,6 +20,7 @@ function App() {
 
   const [tagValues, setTagValues] = useState({});
 
+  const { devices, partials } = versionConfig || {};
   const params = qs.parse(window.location.search.replace("?", ""));
 
   // Fetch versions
@@ -33,30 +34,44 @@ function App() {
     }
   }, []);
 
-  // Fetch devices for selected version
+  // Fetch devices and partials from the same version
   useEffect(() => {
     if (!selectedVersion) return;
-    asyncFunc();
-    async function asyncFunc() {
-      const devices = await fetchDevices(selectedVersion);
-      setDevices(devices);
-      const paramDevice = devices.filter((d) => d.name === params.device)[0];
-      setSelectedDevice(paramDevice || devices[0]);
+    let ignore = false;
+    loadVersionConfig();
+
+    async function loadVersionConfig() {
+      const config = await fetchVersionConfig(selectedVersion);
+      if (ignore) return;
+      const paramDevice = config.devices.find((d) => d.name === params.device);
+      setVersionConfig(config);
+      setSelectedDevice(paramDevice || config.devices[0]);
     }
+
+    return () => {
+      ignore = true;
+    };
   }, [selectedVersion]);
 
   // Fetch templates for selected device and version
   useEffect(() => {
     if (!selectedVersion || !selectedDevice) return;
-    asyncFunc();
-    async function asyncFunc() {
+    let ignore = false;
+    loadTemplates();
+
+    async function loadTemplates() {
       const templates = await fetchTemplates(selectedVersion, selectedDevice);
+      if (ignore) return;
       const paramTemplate = templates.filter(
         (t) => t.name === params.template
       )[0];
       setTemplates(templates);
       setSelectedTemplate(paramTemplate || templates[0]);
     }
+
+    return () => {
+      ignore = true;
+    };
   }, [selectedVersion, selectedDevice]);
 
   const tags = selectedTemplate
@@ -71,7 +86,7 @@ function App() {
     setSelectedVersion(version);
     setSelectedDevice();
     setSelectedTemplate();
-    setDevices();
+    setVersionConfig();
     setTemplates();
     setQuery({ version });
   };
@@ -98,7 +113,7 @@ function App() {
 
   const onSubmit = (event) => {
     event.preventDefault();
-    downloadConfig(selectedTemplate, tagValues);
+    downloadConfig(selectedTemplate, tagValues, partials);
   };
 
   return (
@@ -128,7 +143,11 @@ function App() {
         {selectedVersion && selectedDevice && selectedTemplate && <InfoText />}
       </div>
       <div className="w-100 h-100 overflow-y-scroll">
-        <Script template={selectedTemplate} tagValues={tagValues} />
+        <Script
+          template={selectedTemplate}
+          tagValues={tagValues}
+          partials={partials}
+        />
       </div>
     </div>
   );
@@ -144,14 +163,14 @@ function setQuery(params) {
   );
 }
 
-function downloadConfig(template, tags) {
+function downloadConfig(template, tags, partials) {
   if (!template || !tags) return null;
 
   const { name, content } = template;
   const fileName = name
     ? name.replace("nnnn", tags.nodenumber).replace(".tmpl", "")
     : "config.txt";
-  const configText = Mustache.render(content, tags);
+  const configText = Mustache.render(content, tags, partials);
   var blob = new Blob([configText], {
     type: "text/csv;charset=utf8;", // Why csv??
   });
