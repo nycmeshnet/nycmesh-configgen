@@ -6,12 +6,12 @@ import routeros from 'highlight.js/lib/languages/routeros';
 // Register only the needed language in Highlight.js
 hljs.registerLanguage('routeros', routeros);
 
-function Script({ template, tagValues }) {
+function Script({ template, tagValues, partials }) {
   if (!template || !tagValues) return null;
   return (
     <div className="overflow-x-scroll f6">
       <Highlight className="mv0 pa4" language="routeros">
-        {Mustache.render(template.content, tagValues)}
+        {Mustache.render(template.content, tagValues, partials)}
       </Highlight>
     </div>
   );
