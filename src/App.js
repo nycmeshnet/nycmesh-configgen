@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from "react";
-import Mustache from "mustache";
 import qs from "qs";
 
 import Options from "./components/Options";
@@ -7,20 +6,22 @@ import Tags from "./components/Tags";
 import Script from "./components/Script";
 import InfoText from "./components/InfoText";
 
-import { fetchVersions, fetchDevices, fetchTemplates } from "./api/github";
-import { RENDER_CONFIG } from "./inputs";
+import { fetchVersions, fetchVersionConfig, fetchTemplates } from "./api/github";
+import { prepareTemplate, renderConfig } from "./template";
 
 function App() {
   const [versions, setVersions] = useState();
-  const [devices, setDevices] = useState();
+  const [versionConfig, setVersionConfig] = useState();
   const [templates, setTemplates] = useState();
 
   const [selectedVersion, setSelectedVersion] = useState();
   const [selectedDevice, setSelectedDevice] = useState();
   const [selectedTemplate, setSelectedTemplate] = useState();
+  const [templateResult, setTemplateResult] = useState();
 
   const [tagValues, setTagValues] = useState({});
 
+  const { devices, loadPartial } = versionConfig || {};
   const params = qs.parse(window.location.search.replace("?", ""));
 
   // Fetch versions
@@ -34,45 +35,80 @@ function App() {
     }
   }, []);
 
-  // Fetch devices for selected version
+  // Fetch devices and partials from the same version
   useEffect(() => {
     if (!selectedVersion) return;
-    asyncFunc();
-    async function asyncFunc() {
-      const devices = await fetchDevices(selectedVersion);
-      setDevices(devices);
-      const paramDevice = devices.filter((d) => d.name === params.device)[0];
-      setSelectedDevice(paramDevice || devices[0]);
+    let ignore = false;
+    loadVersionConfig();
+
+    async function loadVersionConfig() {
+      const config = await fetchVersionConfig(selectedVersion);
+      if (ignore) return;
+      const paramDevice = config.devices.find((d) => d.name === params.device);
+      setVersionConfig(config);
+      setSelectedDevice(paramDevice || config.devices[0]);
     }
+
+    return () => {
+      ignore = true;
+    };
   }, [selectedVersion]);
 
   // Fetch templates for selected device and version
   useEffect(() => {
     if (!selectedVersion || !selectedDevice) return;
-    asyncFunc();
-    async function asyncFunc() {
+    let ignore = false;
+    loadTemplates();
+
+    async function loadTemplates() {
       const templates = await fetchTemplates(selectedVersion, selectedDevice);
+      if (ignore) return;
       const paramTemplate = templates.filter(
         (t) => t.name === params.template
       )[0];
       setTemplates(templates);
       setSelectedTemplate(paramTemplate || templates[0]);
     }
+
+    return () => {
+      ignore = true;
+    };
   }, [selectedVersion, selectedDevice]);
 
-  const tags = selectedTemplate
-    ? Mustache.parse(selectedTemplate.content).reduce(
-        (acc, i) =>
-          !acc.includes(i[1]) && i[0] === "name" ? acc.concat(i[1]) : acc,
-        []
-      )
+  useEffect(() => {
+    if (!selectedTemplate || !loadPartial) return;
+    if (selectedTemplate.error) {
+      setTemplateResult({ template: selectedTemplate, error: selectedTemplate.error });
+      return;
+    }
+    let ignore = false;
+    prepareTemplate(selectedTemplate.content, loadPartial).then(
+      (result) => {
+        if (!ignore) setTemplateResult({ template: selectedTemplate, ...result });
+      },
+      (error) => {
+        if (!ignore) {
+          setTemplateResult({ template: selectedTemplate, error: error.message });
+        }
+      }
+    );
+    return () => {
+      ignore = true;
+    };
+  }, [selectedTemplate, loadPartial]);
+
+  const { tags, partials, error } =
+    (templateResult?.template === selectedTemplate && templateResult) || {};
+  const templateReady = Boolean(tags);
+  const configText = templateReady
+    ? renderConfig(selectedTemplate.content, tagValues, partials)
     : null;
 
   const onVersionSelected = (version) => {
     setSelectedVersion(version);
     setSelectedDevice();
     setSelectedTemplate();
-    setDevices();
+    setVersionConfig();
     setTemplates();
     setQuery({ version });
   };
@@ -86,6 +122,7 @@ function App() {
 
   const onTemplateSelected = (template) => {
     setSelectedTemplate(template);
+    setTemplateResult();
     setQuery({
       version: selectedVersion,
       device: selectedDevice.name,
@@ -99,7 +136,7 @@ function App() {
 
   const onSubmit = (event) => {
     event.preventDefault();
-    downloadConfig(selectedTemplate, tagValues);
+    if (templateReady) downloadConfig(selectedTemplate.name, tagValues, configText);
   };
 
   return (
@@ -118,10 +155,15 @@ function App() {
             onTemplateSelected={onTemplateSelected}
           />
           <Tags tags={tags} tagValues={tagValues} onChange={onTagChange} />
+          {error && <p role="alert">{error}</p>}
+          {selectedTemplate && !templateReady && !error && (
+            <p role="status">Preparing config…</p>
+          )}
           {selectedVersion && selectedDevice && selectedTemplate && (
             <input
               type="submit"
               value="Download config"
+              disabled={!templateReady}
               className="mt3 pa2 pointer"
             />
           )}
@@ -129,7 +171,7 @@ function App() {
         {selectedVersion && selectedDevice && selectedTemplate && <InfoText />}
       </div>
       <div className="w-100 h-100 overflow-y-scroll">
-        <Script template={selectedTemplate} tagValues={tagValues} />
+        {templateReady && <Script configText={configText} />}
       </div>
     </div>
   );
@@ -145,14 +187,10 @@ function setQuery(params) {
   );
 }
 
-function downloadConfig(template, tags) {
-  if (!template || !tags) return null;
-
-  const { name, content } = template;
+function downloadConfig(name, tags, configText) {
   const fileName = name
     ? name.replace("nnnn", tags.nodenumber).replace(".tmpl", "")
     : "config.txt";
-  const configText = Mustache.render(content, tags, {}, RENDER_CONFIG);
   var blob = new Blob([configText], {
     type: "text/csv;charset=utf8;", // Why csv??
   });
